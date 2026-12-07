@@ -42,20 +42,46 @@ class Overlay(private val ctx: Context, private val host: Host) {
 
     private var fixes = mutableListOf<Fix>()
     private var rephrased = ""
+    private var rephraseBase = ""
+    private var engine = ""
     private var error: String? = null
     private var notice: String? = null
+    private var busy = false
+    private var okFlash = false
 
     // ---------- public API ----------
 
-    fun show(newFixes: List<Fix>, newRephrase: String) {
+    fun showBusy() {
+        busy = true
+        refresh()
+    }
+
+    fun endBusy() {
+        busy = false
+        refresh()
+    }
+
+    fun show(newFixes: List<Fix>, newRephrase: String, base: String, engineName: String) {
+        busy = false
         error = null
         notice = null
         fixes = newFixes.toMutableList()
         rephrased = newRephrase
+        rephraseBase = base
+        engine = engineName
+        okFlash = fixes.isEmpty() && rephrased.isBlank()
         refresh()
+        if (okFlash) {
+            ui.postDelayed({
+                okFlash = false
+                refresh()
+            }, 1200)
+        }
     }
 
     fun showError(msg: String) {
+        busy = false
+        okFlash = false
         error = msg
         notice = null
         refresh()
@@ -70,6 +96,8 @@ class Overlay(private val ctx: Context, private val host: Host) {
     }
 
     fun clear() {
+        busy = false
+        okFlash = false
         fixes.clear()
         rephrased = ""
         error = null
@@ -205,23 +233,35 @@ class Overlay(private val ctx: Context, private val host: Host) {
 
     private fun refresh() {
         val n = count()
-        if (error == null && n == 0 && panel == null) {
+        val hasError = error != null
+        val isBusy = busy
+        val flash = okFlash
+        if (!hasError && n == 0 && panel == null && !isBusy && !flash) {
             removeBubble()
             return
         }
         ensureBubble()
         bubble?.apply {
             text = when {
-                error != null -> "!"
-                n == 0 -> "✓"
-                else -> n.toString()
+                hasError -> "!"
+                n > 0 -> n.toString()
+                isBusy -> "…"
+                else -> "✓"
             }
-            background = rounded(if (error != null) RED else BLUE, 26)
+            background = rounded(
+                when {
+                    hasError -> RED
+                    isBusy -> GRAY
+                    n == 0 -> GREEN
+                    else -> BLUE
+                },
+                26
+            )
         }
         panel?.let { render(it) }
-        if (error == null && n == 0 && panel != null) {
+        if (!hasError && n == 0 && !isBusy && panel != null) {
             ui.postDelayed({
-                if (error == null && count() == 0) {
+                if (error == null && count() == 0 && !busy) {
                     hidePanel()
                     refresh()
                 }
@@ -236,8 +276,9 @@ class Overlay(private val ctx: Context, private val host: Host) {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val title = if (engine.isNotBlank()) "English Coach  ·  $engine" else "English Coach"
         head.addView(
-            label("English Coach", 16f, DARK, true),
+            label(title, 16f, DARK, true),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
         head.addView(label("✕", 20f, GRAY).apply {
@@ -256,6 +297,7 @@ class Overlay(private val ctx: Context, private val host: Host) {
         when {
             fixes.isNotEmpty() -> fixCard(root)
             rephrased.isNotBlank() -> rephraseCard(root)
+            busy -> add(root, label("Checking…", 15f, GRAY))
             else -> add(root, label("Looks good ✓", 16f, GREEN, true))
         }
     }
@@ -323,6 +365,9 @@ class Overlay(private val ctx: Context, private val host: Host) {
         if (host.applyReplace(updated)) {
             fixes.remove(f)
             notice = null
+            if (rephraseBase.contains(f.original)) {
+                rephraseBase = rephraseBase.replaceFirst(f.original, f.fixed)
+            }
         } else {
             copy(updated)
             notice = "This app blocks editing. Corrected text copied - paste it."
@@ -331,13 +376,21 @@ class Overlay(private val ctx: Context, private val host: Host) {
     }
 
     private fun applyRephrase() {
-        if (host.applyReplace(rephrased)) {
+        val cur = host.currentText()
+        if (rephraseBase.isBlank() || !cur.contains(rephraseBase)) {
+            rephrased = ""
+            notice = "Your text changed. Keep typing and I will check again."
+            refresh()
+            return
+        }
+        val updated = cur.replaceFirst(rephraseBase, rephrased)
+        if (host.applyReplace(updated)) {
             rephrased = ""
             fixes.clear()
             notice = null
             hidePanel()
         } else {
-            copy(rephrased)
+            copy(updated)
             notice = "This app blocks editing. Rephrase copied - paste it."
         }
         refresh()

@@ -61,14 +61,14 @@ class CoachService : AccessibilityService() {
         pending?.let { main.removeCallbacks(it) }
         ov.invalidateRephrase()
 
-        if (text.trim().length < 6 || text.length > 2000) {
+        if (text.trim().length < 6 || text.length > 6000) {
             ov.clear()
             lastChecked = ""
             return
         }
         val job = Runnable { check(text) }
         pending = job
-        main.postDelayed(job, 1200)                        // wait until you pause typing
+        main.postDelayed(job, 700)                         // wait until you pause typing
     }
 
     private val sensitiveApps = listOf("paisa", "phonepe", "paytm", "npci", "upi", "bank", "wallet", "razorpay", "bhim")
@@ -90,12 +90,18 @@ class CoachService : AccessibilityService() {
         if (text == lastChecked) return
         lastChecked = text
         val id = ++requestId
+        val seg = Checker.segment(text)
+        overlay?.showBusy()
         worker.execute {
-            val result = runCatching { Checker.check(text) }
+            val result = runCatching { Checker.check(this, seg) }
             main.post {
-                if (id != requestId || lastText != text) return@post
+                if (id != requestId) return@post
+                if (lastText != text) {
+                    overlay?.endBusy()
+                    return@post
+                }
                 result
-                    .onSuccess { overlay?.show(it.fixes, it.rephrased) }
+                    .onSuccess { overlay?.show(it.fixes, it.rephrased, seg, it.engine) }
                     .onFailure {
                         lastChecked = ""
                         overlay?.showError(it.message ?: "Something went wrong")
