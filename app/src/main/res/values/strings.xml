@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">English Coach</string>
+    <string name="service_desc">Reads the text you type, suggests grammar fixes and better phrasing, and lets you apply them with one tap.</string>
+</resources>
